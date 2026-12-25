@@ -316,12 +316,17 @@ async function search(q,signal){
   const get=u=>fetch(u,{signal}).then(r=>{if(!r.ok)throw Error(r.status);return r.json()});
   const [a,o]=await Promise.allSettled([
     get('https://itunes.apple.com/search?media=ebook&entity=ebook&limit=12&term='+encodeURIComponent(q)),
-    get('https://openlibrary.org/search.json?limit=12&fields=title,author_name,cover_i&q='+encodeURIComponent(q))]);
+    get('https://openlibrary.org/search.json?limit=12&fields=title,author_name,cover_i,readinglog_count&q='+encodeURIComponent(q))]);
   if(a.status==='rejected'&&o.status==='rejected')throw a.reason;
-  const l=[...(a.value?.results||[]).map(x=>({title:x.trackName,author:x.artistName,genre:(x.genres||[]).find(g=>g!=='Books')||'',cover:(x.artworkUrl100||'').replace('100x100bb','600x600bb')})),
-    ...(o.value?.docs||[]).map(x=>({title:x.title,author:(x.author_name||[]).slice(0,2).join(' & '),genre:'',cover:x.cover_i?`https://covers.openlibrary.org/b/id/${+x.cover_i}-L.jpg`:''}))];
-  const seen=new Set();
-  return l.filter(b=>{const k=norm(b.title)+'|'+norm(b.author).split(' ').pop();return b.title&&!seen.has(k)&&seen.add(k)}).slice(0,14);
+  // Popular books and close title matches first; summaries and study guides out.
+  const nq=norm(q),junk=/\b(summary|summaries|study guide|analysis of|workbook|conversation starters|trivia|sparknotes|book_set|collection set|bundle|boxed? set)\b/i,m=new Map();
+  const add=(b,pts)=>{if(!b.title||(junk.test(b.title+' '+b.author)&&!junk.test(q)))return;
+    const t=norm(b.title.split(/[:(]/)[0]),k=t+'|'+norm(b.author).split(' ').pop(),o=m.get(k);
+    if(o){o.score+=pts;o.genre||=b.genre;if(!o.cover||(b.genre&&b.cover))o.cover=b.cover||o.cover;return}
+    m.set(k,{...b,score:pts+(t===nq||nq.startsWith(t+' ')?25:t.startsWith(nq)?14:0)})};
+  (o.value?.docs||[]).forEach((x,i)=>add({title:x.title,author:(x.author_name||[]).slice(0,2).join(' & '),genre:'',cover:x.cover_i?`https://covers.openlibrary.org/b/id/${+x.cover_i}-L.jpg`:''},Math.log10((x.readinglog_count||0)+1)*12-i/2));
+  (a.value?.results||[]).forEach((x,i)=>add({title:x.trackName,author:x.artistName||'',genre:(x.genres||[]).find(g=>g!=='Books')||'',cover:(x.artworkUrl100||'').replace('100x100bb','600x600bb')},16-i));
+  return [...m.values()].sort((x,y)=>y.score-x.score).slice(0,14);
 }
 function hits(l,msg){
   found=l;const h=$('hits');h.hidden=!l.length&&!msg;
